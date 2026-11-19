@@ -29,6 +29,10 @@ _(v2)_ copy values to `slice1` from `slice2`, returning the number of elements c
 `read var file`
 
 *Effect* +
-_(v1)_ read the first line from `file`, saving it in `var` +
+_(v1)_ read the first line from `file` into `var` +
 _(v2)_ read into `var` the first line from `file`
 ====
+
+
+printf trusts your format: it reads an int where a long was passed
+delete second part: force you to think it over yourself
