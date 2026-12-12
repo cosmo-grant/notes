@@ -4,8 +4,15 @@
   <link href="https://cosmo-grant.github.io/notes/"/>
   <link rel="self" href="https://cosmo-grant.github.io/notes/feed.xml"/>
   <id>https://cosmo-grant.github.io/notes/</id>
-  <updated>2026-11-13T00:00:00Z</updated>
+  <updated>2026-12-12T00:00:00Z</updated>
   <author><name>Cosmo Grant</name></author>
+  <entry>
+    <title>what I learned from the xv6 buffer cache exercise</title>
+    <link href="https://cosmo-grant.github.io/notes/what_i_learned_from_the_xv6_buffer_cache_exercise.html"/>
+    <id>https://cosmo-grant.github.io/notes/what_i_learned_from_the_xv6_buffer_cache_exercise.html</id>
+    <published>2026-12-12T00:00:00Z</published>
+    <updated>2026-12-12T00:00:00Z</updated>
+  </entry>
   <entry>
     <title>_"consistent, available, partition-tolerant: pick two"_ &amp;mdash; not even wrong</title>
     <link href="https://cosmo-grant.github.io/notes/cap_not_even_wrong.html"/>

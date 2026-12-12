@@ -1,0 +1,490 @@
+= Consistency models in distributed storage systems
+
+When clients interact with a distributed storage system --- say,
+
+----
+C1  ──[A:──────────────W(x,1)──────────────]───
+C2  ────[B: R(x)→0]────────────────────────────
+C3  ──────────────────────[C: R(x)→1]──────────
+----
+
+--- what happened *inside* the system?
+
+Perhaps
+
+----
+N1  -----B*--A*---------------C*------------
+----
+
+That is, the system consists of a single node,
+which ran B then A then C.
+
+Or perhaps
+
+----
+N1  --A*----------------------C*
+N2  ------B*------A
+----
+
+The system consists of two nodes.
+N1 ran A
+then N2 ran B,
+then N2 heard about A,
+then N1 ran C.
+
+Or perhaps
+
+----
+N1 -----A*---------------------------------
+N2 -------B*--------------------------
+N3 -----------------------A------C*-----
+N4 ------------------------------------
+----
+
+where N2 and N4 never hear about A,
+and N4 sits there twiddling its thumbs.
+
+Or so on.
+Given a client history, showing what happened in the clients,
+you can draw *many* node histories, showing what might have happened inside the storage system.
+
+**A client history satisfies this or that consistency model just if you can draw a node history for it which meets this or that constraint.**
+
+Let's see some examples.
+
+== Rules first
+
+In a node history:
+
+1. A starred operation means the node is *running* the operation.
+1. An unstarred operation means the node is *hearing about* the operation.
+1. Reads appear exactly once, starred.
+1. Writes appear at least once (once starred, any others bare, never twice on the same line).
+1. Every starred operation appears inside its client's request-response interval.
+1. Every unstarred operation appears later than its starred occurrence.
+
+Some of these rules are inevitable:
+every reasonable distributed storage system must follow them.
+(A node could hardly run a write before the client issued it, for example.)
+
+But perhaps not all?
+Anyway, I focus on system which do follow them --- the typical case, I think.
+
+Note that the rules allow for semantics-violating behaviour.
+For example, given the earlier client history, we can draw
+
+----
+N1 ----B*----A*---------------
+N2 -------------------C*-----A
+----
+
+where N2 reads `x=1` even before it heard about `W(x, 1)`.
+This flexibility is useful.
+It means our diagrams can gracefully express 
+And we can always 
+
+
+
+We allow misbehaving (to make room for e.g. lamport's weird register semantics)
+but not clairvoyance or multi-stars,
+because N2 read `1` from `x` even though `W(x, 1)` hadn't propagated to it yet.
+
+Nor
+
+Nor
+
+Summarising the rules.
+
+`A*` means `A` executed here, not via propagation.
+`A` means `A` propagated here.
+
+So that's the idea: define consistency models in terms of node timelines.
+
+== Comparison with Viotti & Vukovic
+
+I think equivalent to Viotti's framework.
+
+== Examples
+
+=== Linearizability
+
+Linearizability = 1 node.
+
+
+=== Causal consistency
+
+=== PRAM
+
+=== Sequential consistency
+
+
+Suppose more clients interact with it:
+
+CLIENT TIMELINE
+
+For all the clients know, the system might be like
+
+SYSTEM TIMELINE
+
+Again, this is linearized.
+
+Again, nasties are possible too, for all the clients know.
+
+But suppose the distributed storage system guarantees that, no matter what you throw at it, for all the clients know the system is linearized.
+That's great!
+That can simplify the client programmer's life.
+
+== Linearizable
+
+----
+C1  ────────[A:──────W(x,1)────────]────────────
+C2  ────[B: R(x)→0]───────[---C: R(x)→1----]───────────
+C3  ──────────────────────────[  D: R(x)→0  ]───────
+----
+
+----
+N1  ------B*-------------------D* A* C*
+
+Description
+
+== Sequentially consistent
+
+== Summary
+
+| model | diagram |
+|---|---|
+| Linearizability | **1 node** |
+| Sequential | n nodes; every line respects session order; all lines agree on the write order |
+| Prefix / timeline | as Sequential, but only each client's *writes* need session order on every line |
+| Δ-atomicity, timed serial | 1 node … almost: a read may apply up to Δ before the write it should have seen |
+| | |
+| PRAM (FIFO) | sticky clients; every line respects session order; lines may disagree across clients |
+| Causal | PRAM, plus every node's applied set is closed under happens-before |
+
+== Comparison with Viotti & Vukovic
+
+
+EXTRAS:
+
+The system consists of multiple nodes.
+At any point in time, each node has executed some subset of the operations:
+perhaps different subsets on different nodes.
+All replicas carry out writes in the same order.
+That makes sense.
+Storage systems don't have to do this: replicas could diverge.
+But we're focusing on systems which do converge.
+
+Which replicas carried out which operations, and in what order?
+
+Anyway, why would the clients in this situation care that the second picture is possible?
+What matters is that the first picture is possible.
+
+# Node-timeline diagrams for Viotti & Vukolić
+
+Viotti's framework describes a history `H` plus two abstract relations, `vis` and `ar`.
+This note builds a picture of the *storage system* instead, and reads `vis` and `ar`
+off the picture.
+
+The claim: everything in the survey's `vis`/`ar` formalism can be drawn as
+
+- **client lines** — what the survey already draws (a history), and
+- **node lines** — one per replica, showing which operations that replica applied, in what order.
+
+— modulo one strengthening the survey's equations don't impose (no-clairvoyance, §6).
+The payoff is a picture of an actual storage system, with consistency models read off
+its geometry.
+
+## 1. Notation
+
+```
+          real time ───────────────────────────▶
+
+C1  ──[A: W(x,1)]───────────────────────────────
+C2  ───────────────[B: R(x)→1]──────────────────
+
+N1  ──A*────────────B*──────────────────────────
+N2  ──────A─────────────────────────────────────
+```
+
+Client lines (`C1`, `C2`) are the usual history: brackets are `[stime, rtime]` intervals.
+
+Node lines (`N1`, `N2`) are **sequences of events**, read left to right:
+
+| symbol | meaning |
+|---|---|
+| `A*` | operation A actually **ran here** (this is the client's replica for A) |
+| `A`  | A was a write, and its effect **arrived here** by propagation |
+
+Three rules:
+
+- Every operation has exactly one `*`. It runs on exactly one node.
+- A write may appear on many node lines (once starred, the rest bare). **Reads never
+  propagate** — they appear on one line only.
+- Node lines share the client lines' time axis, and every event is placed **inside its
+  operation's client interval**: a star sits in `[stime, rtime]`, and a write's arrival
+  on any node sits no earlier than `[stime, ∞)`.
+
+Rule 3 is the interesting one. It says the store never gets ahead of the clients — no
+eager acknowledgements, no clairvoyance. Real systems satisfy it trivially; §6 discusses
+how it slightly *strengthens* the survey's equations. Its payoff is that the diagrams
+become honest pictures of storage: an operation's apply point is pinned to real time,
+so node counts and line geometry carry real meaning.
+
+## 2. Reading off `vis`
+
+> **`a vis b`** iff `a` appears on `b`'s node, strictly before `b`.
+
+So `vis⁻¹(b)` — the set of operations visible to `b` — is just the **prefix of `b`'s node
+line up to `b`**.
+
+In the diagram above: `A vis B` (A arrived at N1 before B ran there). Nothing is visible
+to A.
+
+Two things to notice.
+
+**This is the survey's `cxt(A, op)`.** Equation 3 defines the context of an operation as
+the abstract execution restricted to `vis⁻¹(op)`. A node line is precisely a *chain of
+contexts*, each extending the last. The formalism scatters contexts as independent
+objects; the diagram threads them onto lines.
+
+**Not "before it on any node".** If `w1` is applied before `w2` on N1, but `w2` ran on
+N2, then `w1` is not visible to `w2`. Visibility is always relative to the operation's
+own node.
+
+A pleasant consequence: `vis` drawn this way is automatically acyclic, which the survey
+has to stipulate.
+
+## 3. Reading off `ar`
+
+You mostly don't need a separate line for it. Read `ar` as **the merge of the per-node
+orders** (any total order extending all of them).
+
+Why this is enough:
+
+- **`RVAL` only ever uses `ar` restricted to `vis⁻¹(b)`.** "The last write in `ar`
+  visible to `b`" becomes "the last write applied at `b`'s node before `b`" — purely
+  local, and directly visible in the picture.
+
+- **Global `ar` constraints become local, readable ones.**
+
+  | predicate | reads as |
+  |---|---|
+  | `rb ⊆ ar` (RealTime) | no node applies `b` before `a` when `a` returned before `b` started |
+  | `so\|wr→wr ⊆ ar` (MonotonicWrites) | no node reorders one client's writes |
+  | `hb ⊆ ar` (CausalArbitration) | no node applies writes against happens-before |
+
+- **Where the merge is ambiguous, nobody can tell.** If no node ever applies both `w1`
+  and `w2`, their relative `ar` order is unobservable.
+
+One subtlety worth internalising: for a register, `RVAL` *forces* any two nodes that
+both apply `w1` and `w2` to apply them in the same order. Otherwise two reads with
+identical visible sets return different values, which `RVAL` forbids. (This is why
+`StrongConvergence`, Eq. 17, is free for registers and only bites for multi-value
+registers and CRDTs.) So "all node lines agree wherever they overlap" is a restriction
+only on the part you can't observe.
+
+**Exception: the fork family.** `NoJoin` and `AtMostOneJoin` literally quantify over
+`ar \ vis` — pairs of operations that never co-occur anywhere. For those, draw the `ar`
+line explicitly.
+
+## 4. Worked examples
+
+### 4.1 Linearizable: one node, time-aligned
+
+```
+C1  ──[A: W(x,1)]──────────────────
+C2  ───────────────[B: R(x)→1]─────
+
+N1  ─────●───────────────●─────────
+         A              B
+```
+
+One node line, and each operation's point on it falls **inside its own client
+interval**. Those points are exactly Herlihy & Wing's linearization points.
+
+### 4.2 Sequential but not linearizable: needs two nodes
+
+```
+C1  ──[A: W(x,1)]───────────────────────────
+C2  ───────────────────[B: R(x)→0]──────────
+
+N1  ──────A*────────────────────────────────
+N2  ──────────────────────B*───────A────────
+```
+
+B returns the initial value 0 even though A completed before B started.
+
+**Why one node cannot draw this.** With a single node the line is time-ordered, so A
+applies at some point inside `[A.stime, A.rtime]`. Since `A.rtime < B.stime`, B's apply
+point — pinned inside its own interval by rule 3 — comes after A's. B must read 1.
+
+**Why two nodes work.** The drawing above is a legal witness: both stars sit inside
+their intervals, and A reaches N2 only after B has already applied there.
+
+It is sequentially consistent: all node lines agree on the write order (here trivially
+— there is only one write, and both lines order it the same way: first). B and A are in
+different sessions, so session order constrains nothing. And it is *not* linearizable.
+
+That is the whole difference between the two models:
+
+> **Linearizability = 1 node. Sequential = n nodes, all agreeing on the write order.**
+
+"Slogan: SC = every op's context is a prefix of one common sequence, and that prefix contains eveyrthing from the op's own session before it.
+
+### 4.3 Causal but not sequential: genuinely needs two nodes
+
+```
+C1  ──[A: W(x,1)]──────────────────────────────────
+C2  ──[B: W(y,1)]──────────────────────────────────
+C3  ──────────────[C: R(x)→1]──[D: R(y)→0]─────────
+C4  ──────────────[E: R(y)→1]──[F: R(x)→0]─────────
+
+N1  ──A*─────────C*───────────D*   (B never arrived)
+N2  ──B*─────────E*───────────F*   (A never arrived)
+```
+
+C3 sees A and not B; C4 sees B and not A. Their contexts are `{A}` and `{B}`:
+incomparable, so they cannot sit on one line. Two nodes are *required*.
+
+No single global order works either: `x=1` at C forces `A < C`, `x=0` at F forces
+`F < A`, and symmetrically `B < E` and `D < B`. With `C < D` and `E < F` from session
+order you get `A < C < D < B < E < F < A`. A cycle — not sequentially consistent.
+
+It is causal, though: every node's applied set is closed under happens-before.
+I.e. for any * operation, its prefix includes all operations on the client timeline that came before that operation on the client timeline.
+
+
+### 4.4 Monotonic reads violated: the client hops nodes
+
+```
+C1  ──[A: W(x,1)]──────────────────────────────
+C2  ───────────[B: R(x)→1]──[C: R(x)→0]────────
+
+N1  ──A*──────B*───────────────────────────────
+N2  ────────────────────────C*─────────────────
+```
+
+C2 read 1, then read 0. The anomaly is visible as a **line crossing**: the client moved
+to a node that never received A.
+
+This is the general shape. A node's applied set only ever grows, so:
+
+> **A sticky client — one that never changes node — gets MonotonicReads and
+> ReadYourWrites for free.**
+
+Breaking either guarantee *requires* the client line to jump.
+
+### 4.5 PRAM violated: a node reorders one client's writes
+
+```
+C1  ──[A: W(x,1)]──[B: W(x,2)]──────────────────────────
+C2  ────────────────────────────[C: R(x)→2]──[D: R(x)→1]
+
+N1  ──A*───────────B*───────────────────────────────────
+N2  ───────────────B─────────────C*───A───────D*────────
+```
+
+N1 applied A then B. N2 applied B before A, so C sees `{B}` (reads 2) and D sees
+`{B, A}` with A last (reads 1). C2 observes C1's writes in the reverse of the order
+C1 issued them.
+
+Again visible structurally: N2's line puts B left of A, crossing C1's session order.
+Both nodes agree each write happened on time (rule 3 holds everywhere) — the violation
+is purely in their *relative* order.
+
+## 5. Model cheat sheet
+
+The single most useful axis is **how many nodes the diagram needs**.
+
+> **One node ⟺ linearizability** (with `RVAL` for a register).
+
+With one node, rule 3 forces the line to be time-ordered with every apply point inside
+its interval — exactly a linearization. Conversely, a linearizable history is drawn on
+one node by placing each operation at its linearization point. Sequential consistency
+then falls one rung down: still a single global write order, but possibly spread across
+nodes, so real time between *different* clients is no longer respected.
+
+| model | diagram |
+|---|---|
+| Linearizability | **1 node** |
+| Sequential | n nodes; every line respects session order; all lines agree on the write order |
+| Regular | as Sequential, plus writes reach nodes in real-time completion order; a read overlapping writes may read one of them |
+| Safe | as Regular, but a read overlapping writes may return anything |
+| Prefix / timeline | as Sequential, but only each client's *writes* need session order on every line |
+| Δ-atomicity, timed serial | 1 node … almost: a read may apply up to Δ before the write it should have seen |
+| | |
+| PRAM (FIFO) | sticky clients; every line respects session order; lines may disagree across clients |
+| Causal | PRAM, plus every node's applied set is closed under happens-before |
+| Causal+ | Causal; node lines agree wherever they overlap |
+| Eventual | lines may disagree arbitrarily; every write eventually reaches every node |
+| Coherence / per-record timeline | one node *per object* (which is why sharding is cheap) |
+| Fork-linearizable | nodes split into groups that permanently stop exchanging |
+
+The boundary between the two blocks is worth staring at: above the line, the node lines
+must **agree on writes** (a single global order exists); below, they need not. That is
+`SingleOrder`, the predicate shared by everything from sequential to Δ-atomicity.
+
+The minimum node count itself has a dual reading: it is (roughly) the width of the
+context-inclusion order — how many mutually incomparable contexts the history forces
+into existence. §4.3 is the minimal case: two contexts, `{A}` and `{B}`, that no single
+line can hold.
+
+## 6. Caveats
+
+**The diagrams are Viotti's framework + no-clairvoyance.** Rule 3 smuggles in an axiom
+the survey's equations do not have: a read can never return a value written by an
+operation that had not been invoked yet. In the formalism nothing stops it — sequential
+consistency is just `SingleOrder ∧ PRAM ∧ RVAL`, and this is perfectly SC-legal:
+
+```
+C1  ──────────────────[A: W(x,1)]──────
+C2  ──[B: R(x)→1]──────────────────────
+```
+
+B reads 1 from a write that starts *after* B returns. But it is undrawable: A's star
+must sit inside `[A.stime, A.rtime]`, which begins after B's apply point, and
+propagation only moves right. So:
+
+> **diagram-drawable = Viotti-satisfiable ∧ no-clairvoyance.**
+
+Every real system and every figure in the survey satisfies no-clairvoyance; the
+equations' permissiveness here is a formalisation artifact. But keep it in mind when
+the two disagree — e.g. some histories the survey counts as sequentially consistent
+will be reported as needing an extra node.
+
+**Diagrams are witnesses, not definitions.** Give every operation its own private node,
+seeded with its context in `ar` order, and any abstract execution becomes drawable. So
+"is there a diagram?" is vacuous. The content is always "is there a diagram with
+property P" — one node, sticky sessions, causally-closed states, Δ-bounded propagation.
+That is the same move as the `∃A` in the survey's Eq. 6, so it isn't a defect; but one
+history has many diagrams, and no canonical one.
+
+**A node is not a machine.** Under quorum reads (Dynamo-style), the state a read sees is
+a merge of R replicas and matches no single replica. Read a node line as "a logical
+store state" — i.e. a context — not as hardware. Otherwise you will wrongly conclude
+that real systems are unmodellable.
+
+**Per-object models need an object dimension.** One set of node lines per key, or
+colour-coded operations.
+
+**Timed models need Δ annotations.** The time axis is already shared, so
+`TimedVisibility(Δ)` (Eq. 29) reads directly as "every arrival of a write lands within
+Δ of that write's `rtime`" — draw it by checking horizontal gaps on the node lines.
+Similarly Δ-atomicity: a read may apply up to Δ *before* the write it should have seen.
+
+**Non-register data types strain it.** If `F` returns a set (multi-value registers,
+CRDTs), a node's state is no longer "last write applied wins", and the node order stops
+being the whole story.
+
+
+## causally consistent
+
+```
+C1  ──[W: W(x,1)]──────────────────────
+C2  ────────────[R: R(x)→1]──[S: W(y,2)]
+
+N1  ──W*────────R*─────────────────────
+N2  ──W─────────────────────S*────────   (client hopped; W did reach N2)
+```
+
+For every appearance of operation b on a node line (starred or bare): walk b's dependency cone — leftward along client lines, jumping at each read to the write it read from. Every write in the cone must appear on that line, before b.

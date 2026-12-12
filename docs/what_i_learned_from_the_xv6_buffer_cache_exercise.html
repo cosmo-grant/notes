@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="generator" content="Asciidoctor 2.0.26">
+<title>what I learned from the xv6 buffer cache exercise</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Open+Sans:300,300italic,400,400italic,600,600italic%7CNoto+Serif:400,400italic,700,700italic%7CDroid+Sans+Mono:400,700">
+<link rel="stylesheet" href="./asciidoctor.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/9.18.3/styles/monokai.min.css">
+<link rel="alternate" type="application/atom+xml" title="Notes" href="feed.xml">
+</head>
+<body class="article">
+<div id="header">
+<h1>what I learned from the xv6 buffer cache exercise</h1>
+</div>
+<div id="content">
+<div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>I mean <a href="https://pdos.csail.mit.edu/6.1810/2023/labs/lock.html">this</a>.</p>
+</div>
+<div class="paragraph">
+<p>Any good ideas here are Kevan Hollbach&#8217;s. Thanks for pairing Kevan! Mistakes are mine.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_locks_serialize_operations">Locks serialize operations</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When threads are concurrently running things like</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>if x in coll:
+    y += x</pre>
+</div>
+</div>
+<div class="paragraph">
+<p>and variations, a pattern to know is</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>acquire(xlock)
+if x in coll:
+    acquire(ylock)
+    y += x
+    release(ylock)
+release(xlock)</pre>
+</div>
+</div>
+<div class="paragraph">
+<p><code>ylock</code> to serialise the additions, ensuring read-write-read-write, never read-read-write-write.</p>
+</div>
+<div class="paragraph">
+<p><code>xlock</code> to serialise the check-acts, ensuring check-act-check-act, never check-check-act-act.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_tentative_checks">Tentative checks</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When threads are concurrently running something like</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>def update(old, new):
+    for item in items:
+        if item.value == old:
+            item.value = new
+            return</pre>
+</div>
+</div>
+<div class="paragraph">
+<p>and you need to ensure the same behaviour as some serial execution, a safe, simple approach is</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>def update(old, new):
+    acquire(global_lock)
+    for item in items:
+        if item.value == old:
+            item.value = new
+            release(global_lock)
+            return
+    release(global_lock)</pre>
+</div>
+</div>
+<div class="paragraph">
+<p>but worth considering is something like</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>def update(old, new):
+    for item in items:
+        if item.value == old:        # tentative
+            acquire(item.lock)
+            if item.value == old:    # confirmed
+                item.value = new
+                release(item.lock)
+                return
+            release(item.lock)       # confounded
+
+
+    acquire(global_lock)             # slow but sure
+    for item in items:
+        acquire(item.lock)
+        if item.value == old:
+            item.value = new
+            release(item.lock)
+            release(global_lock)
+            return
+        release(item.lock)
+    release(global_lock)</pre>
+</div>
+</div>
+<div class="paragraph">
+<p>The threads are swapping <code>old</code>s&#8201;&#8212;&#8201;perhaps the same across threads&#8201;&#8212;&#8201;for <code>new</code>s.</p>
+</div>
+<div class="paragraph">
+<p>The safe approach serialises them via a global lock.</p>
+</div>
+<div class="paragraph">
+<p>The alternative approach uses a tentative check to guard a local lock, falling back to the global lock.
+When a tentative hit is confirmed, you use only local locks.
+If all tentative hits are confounded, or all tentative misses, you use local locks and the global lock.
+Lower contention, probably, but still correct.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="_use_stable_lock_mappings">Use stable lock mappings</h2>
+<div class="sectionbody">
+<div class="paragraph">
+<p>When threads are concurrently running something like</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>def update(old, new):
+    for item in items:
+        if item.value == old:
+            item.value = new
+            return</pre>
+</div>
+</div>
+<div class="paragraph">
+<p>instead of protecting <code>item</code> updates via a shifting lock mapping, as in</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>def update(old, new):
+    acquire(old.lock)
+    acquire(new.lock)
+    for item in items:
+        if item.value == old:
+            item.value = new
+            release(new.lock)
+            release(old.lock)
+            return
+    release(new.lock)
+    release(old.lock)</pre>
+</div>
+</div>
+<div class="paragraph">
+<p>consider a stable lock mapping, as in</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>def update(old, new):
+    for item in items:
+        acquire(item.lock)
+        if item.value == old:
+            item.value = new
+            release(item.lock)
+            return
+        release(item.lock)</pre>
+</div>
+</div>
+<div class="paragraph">
+<p>The shifting lock mapping invites deadlocks (<code>update(old, new)</code>, <code>update(new, old)</code>) and panics (<code>update(x, x)</code>).
+The stable mapping is simpler and safer. Lower contention here, too.</p>
+</div>
+</div>
+</div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/9.18.3/highlight.min.js"></script>
+<script>
+if (!hljs.initHighlighting.called) {
+  hljs.initHighlighting.called = true
+  ;[].slice.call(document.querySelectorAll('pre.highlight > code[data-lang]')).forEach(function (el) { hljs.highlightBlock(el) })
+}
+</script>
+</body>
+</html>

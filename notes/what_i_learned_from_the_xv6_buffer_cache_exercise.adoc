@@ -1,0 +1,134 @@
+= what I learned from the xv6 buffer cache exercise
+:published: 2026-12-12
+
+I mean https://pdos.csail.mit.edu/6.1810/2023/labs/lock.html[this]. 
+
+Any good ideas here are Kevan Hollbach's. Thanks for pairing Kevan! Mistakes are mine.
+
+== Locks serialize operations
+
+When threads are concurrently running things like
+
+----
+if x in coll:
+    y += x
+----
+
+and variations, a pattern to know is
+
+----
+acquire(xlock)
+if x in coll:
+    acquire(ylock)
+    y += x
+    release(ylock)
+release(xlock)
+----
+
+`ylock` to serialise the additions, ensuring read-write-read-write, never read-read-write-write.
+
+`xlock` to serialise the check-acts, ensuring check-act-check-act, never check-check-act-act.
+
+== Tentative checks
+
+When threads are concurrently running something like
+
+----
+def update(old, new):
+    for item in items:
+        if item.value == old:
+            item.value = new
+            return
+----
+
+and you need to ensure the same behaviour as some serial execution, a safe, simple approach is
+
+----
+def update(old, new):
+    acquire(global_lock)
+    for item in items:
+        if item.value == old:
+            item.value = new
+            release(global_lock)
+            return
+    release(global_lock)
+----
+
+but worth considering is something like
+
+----
+def update(old, new):
+    for item in items:
+        if item.value == old:        # tentative
+            acquire(item.lock)
+            if item.value == old:    # confirmed
+                item.value = new
+                release(item.lock)
+                return
+            release(item.lock)       # confounded
+
+
+    acquire(global_lock)             # slow but sure
+    for item in items:
+        acquire(item.lock)
+        if item.value == old:
+            item.value = new
+            release(item.lock)
+            release(global_lock)
+            return
+        release(item.lock)
+    release(global_lock)
+----
+
+The threads are swapping ``old``s -- perhaps the same across threads -- for ``new``s.
+
+The safe approach serialises them via a global lock.
+
+The alternative approach uses a tentative check to guard a local lock, falling back to the global lock.
+When a tentative hit is confirmed, you use only local locks.
+If all tentative hits are confounded, or all tentative misses, you use local locks and the global lock.
+Lower contention, probably, but still correct.
+
+== Use stable lock mappings
+
+When threads are concurrently running something like
+
+----
+def update(old, new):
+    for item in items:
+        if item.value == old:
+            item.value = new
+            return
+----
+
+instead of protecting `item` updates via a shifting lock mapping, as in
+
+----
+def update(old, new):
+    acquire(old.lock)
+    acquire(new.lock)
+    for item in items:
+        if item.value == old:
+            item.value = new
+            release(new.lock)
+            release(old.lock)
+            return
+    release(new.lock)
+    release(old.lock)
+----
+
+consider a stable lock mapping, as in
+
+----
+def update(old, new):
+    for item in items:
+        acquire(item.lock)
+        if item.value == old:
+            item.value = new
+            release(item.lock)
+            return
+        release(item.lock)
+----
+
+The shifting lock mapping invites deadlocks (`update(old, new)`, `update(new, old)`) and panics (`update(x, x)`).
+The stable mapping is simpler and safer. Lower contention here, too.

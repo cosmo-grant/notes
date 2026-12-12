@@ -1,0 +1,9 @@
+= Long-Run Properties
+
+A universally consistent learning rule is a learning rule whose asymptotic expected error rate is the Bayes error rate, no matter the underlying distribution.
+
+Akaike
+
+Expected value
+
+game
