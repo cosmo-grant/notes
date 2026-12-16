@@ -5,94 +5,148 @@ I mean https://pdos.csail.mit.edu/6.1810/2023/labs/lock.html[this].
 
 Any good ideas here are Kevan Hollbach's. Thanks for pairing Kevan! Mistakes are mine.
 
-== Locks serialize operations
+== Locks serialise operations
 
-When threads are concurrently running things like
+When threads are concurrently running something like
 
+[source,python]
 ----
-if x in coll:
-    y += x
-----
-
-and variations, a pattern to know is
-
-----
-acquire(xlock)
-if x in coll:
-    acquire(ylock)
-    y += x
-    release(ylock)
-release(xlock)
+def settle(order, account):
+    if order.status == "open":
+        order.status = "settled"
+        account.balance += order.amount
 ----
 
-`ylock` to serialise the additions, ensuring read-write-read-write, never read-read-write-write.
+a pattern to know is
 
-`xlock` to serialise the check-acts, ensuring check-act-check-act, never check-check-act-act.
+[source,python]
+----
+def settle(order, account):
+    order.lock.acquire()
+    if order.status == "open":
+        order.status = "settled"
+        order.lock.release()
+        account.lock.acquire()
+        account.balance += order.amount
+        account.lock.release()
+    else:
+        order.lock.release()
+----
+
+`account.lock` to serialise the additions, ensuring read-write-read-write, never read-read-write-write.
+
+`order.lock` to serialise the check-acts, ensuring check-act-check-act, never check-check-act-act.
+
+We hold the locks only where needed, to reduce contention.
 
 == Tentative checks
 
 When threads are concurrently running something like
 
+[source,python]
 ----
-def update(old, new):
-    for item in items:
-        if item.value == old:
-            item.value = new
-            return
+def get(val):
+    # search
+    for slot in SLOTS:
+        if slot.val == val:
+            slot.refcnt += 1
+            return slot
+
+    # claim
+    for slot in SLOTS:
+        if slot.refcnt == 0:
+            slot.val = val
+            slot.refcnt = 1
+            return slot
 ----
 
-and you need to ensure the same behaviour as some serial execution, a safe, simple approach is
+and you need to ensure they behave like some serial execution,
+then a safe, simple approach is
 
+[source,python]
 ----
-def update(old, new):
-    acquire(global_lock)
-    for item in items:
-        if item.value == old:
-            item.value = new
-            release(global_lock)
-            return
-    release(global_lock)
+def get(val):
+    lock.acquire()
+
+    # search
+    for slot in SLOTS:
+        if slot.val == val:
+            slot.refcnt += 1
+            lock.release()
+            return slot
+
+    # claim
+    for slot in SLOTS:
+        if slot.refcnt == 0:
+            slot.val = val
+            slot.refcnt = 1
+            lock.release()
+            return slot
+
+    lock.release()
 ----
 
 but worth considering is something like
 
+[source,python]
 ----
-def update(old, new):
-    for item in items:
-        if item.value == old:        # tentative
-            acquire(item.lock)
-            if item.value == old:    # confirmed
-                item.value = new
-                release(item.lock)
-                return
-            release(item.lock)       # confounded
+def get(val):
+    # search
+    for slot in SLOTS:
+        if slot.val == val:
+            # tentative hit, so re-check under lock
+            slot.lock.acquire()
+            if slot.val == val:
+                # confirmed
+                slot.refcnt += 1
+                slot.lock.release()
+                return slot
+            # confounded
+            slot.lock.release()
 
+    # no locks held here!
 
-    acquire(global_lock)             # slow but sure
-    for item in items:
-        acquire(item.lock)
-        if item.value == old:
-            item.value = new
-            release(item.lock)
-            release(global_lock)
-            return
-        release(item.lock)
-    release(global_lock)
+    claim_lock.acquire()
+
+    # search again in case a thread inserted val meanwhile
+    for slot in SLOTS:
+        if slot.val == val:
+            slot.lock.acquire()
+            # we needn't re-check because we hold claim_lock
+            slot.refcnt += 1
+            slot.lock.release()
+            claim_lock.release()
+            return slot
+
+    # claim
+    for slot in SLOTS:
+        slot.lock.acquire()
+        if slot.refcnt == 0:
+            slot.val = val
+            slot.refcnt = 1
+            slot.lock.release()
+            claim_lock.release()
+            return slot
+        slot.lock.release()
+
+    claim_lock.release()
 ----
 
-The threads are swapping ``old``s -- perhaps the same across threads -- for ``new``s.
+A thread searches for a slot with a given `val`, inserting it into a free slot if not found, then returns the slot.
 
 The safe approach serialises them via a global lock.
 
-The alternative approach uses a tentative check to guard a local lock, falling back to the global lock.
-When a tentative hit is confirmed, you use only local locks.
-If all tentative hits are confounded, or all tentative misses, you use local locks and the global lock.
-Lower contention, probably, but still correct.
+The alternative approach jumps through hoops.
+In the search loop, you acquire `slot.lock` only if a tentative hit.
+(A cheap heuristic check guards an expensive sure check.)
+You acquire the global `claim_lock` only if all tentative hits are confounded or no tentative hits.
+Lower contention but still correct.
 
 == Use stable lock mappings
 
 When threads are concurrently running something like
 
+[source,python]
 ----
 def update(old, new):
     for item in items:
@@ -103,32 +157,34 @@ def update(old, new):
 
 instead of protecting `item` updates via a shifting lock mapping, as in
 
+[source,python]
 ----
 def update(old, new):
-    acquire(old.lock)
-    acquire(new.lock)
+    old.lock.acquire()
+    new.lock.acquire()
     for item in items:
         if item.value == old:
             item.value = new
-            release(new.lock)
-            release(old.lock)
+            new.lock.release()
+            old.lock.release()
             return
-    release(new.lock)
-    release(old.lock)
+    new.lock.release()
+    old.lock.release()
 ----
 
 consider a stable lock mapping, as in
 
+[source,python]
 ----
 def update(old, new):
     for item in items:
-        acquire(item.lock)
+        item.lock.acquire()
         if item.value == old:
             item.value = new
-            release(item.lock)
+            item.lock.release()
             return
-        release(item.lock)
+        item.lock.release()
 ----
 
-The shifting lock mapping invites deadlocks (`update(old, new)`, `update(new, old)`) and panics (`update(x, x)`).
-The stable mapping is simpler and safer. Lower contention here, too.
+The shifting lock mapping invites deadlocks: `update(old, new)` and `update(new, old)`, or `update(x, x)`.
+The stable mapping is simpler and deadlock-free.
