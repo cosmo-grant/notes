@@ -3,7 +3,9 @@
 
 I mean https://pdos.csail.mit.edu/6.1810/2023/labs/lock.html[this]. 
 
-Any good ideas here are Kevan Hollbach's. Thanks for pairing Kevan! Mistakes are mine.
+Any good ideas here are Kevan Hollbach's.
+Thanks for pairing Kevan!
+Mistakes are mine.
 
 == Locks serialise operations
 
@@ -47,13 +49,13 @@ When threads are concurrently running something like
 ----
 def get(val):
     # search
-    for slot in SLOTS:
+    for slot in slots:
         if slot.val == val:
             slot.refcnt += 1
             return slot
 
     # claim
-    for slot in SLOTS:
+    for slot in slots:
         if slot.refcnt == 0:
             slot.val = val
             slot.refcnt = 1
@@ -69,14 +71,14 @@ def get(val):
     lock.acquire()
 
     # search
-    for slot in SLOTS:
+    for slot in slots:
         if slot.val == val:
             slot.refcnt += 1
             lock.release()
             return slot
 
     # claim
-    for slot in SLOTS:
+    for slot in slots:
         if slot.refcnt == 0:
             slot.val = val
             slot.refcnt = 1
@@ -92,7 +94,7 @@ but worth considering is something like
 ----
 def get(val):
     # search
-    for slot in SLOTS:
+    for slot in slots:
         if slot.val == val:
             # tentative hit, so re-check under lock
             slot.lock.acquire()
@@ -104,22 +106,23 @@ def get(val):
             # confounded
             slot.lock.release()
 
-    # no locks held here!
+    # no locks held here so beware changes underfoot
 
     claim_lock.acquire()
 
     # search again in case a thread inserted val meanwhile
-    for slot in SLOTS:
+    for slot in slots:
         if slot.val == val:
+            # we hold claim_lock, so no need to re-check
+            # but we still need the slot lock to not race the search loop
             slot.lock.acquire()
-            # we needn't re-check because we hold claim_lock
             slot.refcnt += 1
             slot.lock.release()
             claim_lock.release()
             return slot
 
     # claim
-    for slot in SLOTS:
+    for slot in slots:
         slot.lock.acquire()
         if slot.refcnt == 0:
             slot.val = val
@@ -136,11 +139,11 @@ A thread searches for a slot with a given `val`, inserting it into a free slot i
 
 The safe approach serialises them via a global lock.
 
-The alternative approach jumps through hoops.
+The alternative approach jumps through hoops to reduce contention.
 In the search loop, you acquire `slot.lock` only if a tentative hit.
 (A cheap heuristic check guards an expensive sure check.)
 You acquire the global `claim_lock` only if all tentative hits are confounded or no tentative hits.
-Lower contention but still correct.
+Lower contention but still correct, I think.
 
 == Use stable lock mappings
 
@@ -187,4 +190,4 @@ def update(old, new):
 ----
 
 The shifting lock mapping invites deadlocks: `update(old, new)` and `update(new, old)`, or `update(x, x)`.
-The stable mapping is simpler and deadlock-free.
+The stable mapping is simpler and avoids deadlock.
